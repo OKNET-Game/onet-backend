@@ -3,6 +3,8 @@
 
 # Log file
 *.log
+.env
+node_modules
 
 # BlueJ files
 *.ctxt
