@@ -2,7 +2,7 @@ import { Router } from "express";
 import * as ctrl from "../controller/leaderboard-controller.js";
 import { submitSchema } from "../validator/leaderboard-validator.js";
 import validate from "../../../middlewares/validator.js";
-import requireAuth from "../../../middlewares/auth.js";
+import { requireAuth } from "../../../middlewares/auth.js";
 
 const router = Router();
 router.use(requireAuth);

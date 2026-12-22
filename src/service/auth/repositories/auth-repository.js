@@ -1,93 +1,84 @@
-import { newAnonClient, supabaseAdmin } from "../../../config/supabase.js";
+import { pool } from "../../../config/db.js";
 
-export const signInWithGoogleIdToken = async (idToken) => {
-  const { data, error } = await newAnonClient().auth.signInWithIdToken({
-    provider: "google",
-    token: idToken,
-  });
-  if (error) throw error;
-  return data;
+/**
+ * Mencari user berdasarkan google_id (dipakai saat verifikasi Google ID Token)
+ */
+export const findUserByGoogleId = async (googleId) => {
+  const { rows } = await pool.query(
+    `SELECT id, google_id, nickname, avatar_url, created_at, updated_at
+     FROM public.users
+     WHERE google_id = $1
+     LIMIT 1`,
+    [googleId]
+  );
+  return rows[0] ?? null;
 };
 
-export const signUpWithEmail = async (email, password) => {
-  const { data, error } = await newAnonClient().auth.signUp({
-    email,
-    password,
-  });
-  if (error) throw error;
-  return data;
+/**
+ * Mencari user berdasarkan UUID (dipakai saat refresh token / cek profil)
+ */
+export const findUserById = async (id) => {
+  const { rows } = await pool.query(
+    `SELECT id, google_id, nickname, avatar_url, created_at, updated_at
+     FROM public.users
+     WHERE id = $1
+     LIMIT 1`,
+    [id]
+  );
+  return rows[0] ?? null;
 };
 
-export const signInWithPassword = async (email, password) => {
-  const { data, error } = await newAnonClient().auth.signInWithPassword({
-    email,
-    password,
-  });
-  if (error) throw error;
-  return data;
+/**
+ * Membuat user baru di tabel public.users
+ */
+export const createUser = async ({ google_id, nickname, avatar_url = null }) => {
+  const { rows } = await pool.query(
+    `INSERT INTO public.users (google_id, nickname, avatar_url)
+     VALUES ($1, $2, $3)
+     RETURNING id, google_id, nickname, avatar_url, created_at, updated_at`,
+    [google_id, nickname, avatar_url]
+  );
+  return rows[0];
 };
 
-export const refreshSession = async (refreshToken) => {
-  const { data, error } = await newAnonClient().auth.refreshSession({
-    refresh_token: refreshToken,
-  });
-  if (error) throw error;
-  return data;
+/**
+ * Mengecek apakah nickname sudah dipakai (case-insensitive)
+ * Jika userId diberikan, nickname milik user itu sendiri tetap dianggap tersedia
+ */
+export const isNicknameAvailable = async (nickname, excludeUserId = null) => {
+  const query = excludeUserId
+    ? `SELECT 1 FROM public.users WHERE LOWER(nickname) = LOWER($1) AND id != $2 LIMIT 1`
+    : `SELECT 1 FROM public.users WHERE LOWER(nickname) = LOWER($1) LIMIT 1`;
+
+  const params = excludeUserId ? [nickname, excludeUserId] : [nickname];
+  const { rowCount } = await pool.query(query, params);
+  return rowCount === 0;
 };
 
-export const getUserByAccessToken = async (accessToken) => {
-  const { data, error } = await newAnonClient().auth.getUser(accessToken);
-  if (error) throw error;
-  return data.user;
+/**
+ * Memperbarui nickname dan/atau avatar_url user
+ */
+export const updateUserProfile = async (userId, { nickname, avatar_url }) => {
+  const { rows } = await pool.query(
+    `UPDATE public.users
+     SET nickname = COALESCE($1, nickname),
+         avatar_url = COALESCE($2, avatar_url)
+     WHERE id = $3
+     RETURNING id, google_id, nickname, avatar_url, created_at, updated_at`,
+    [nickname ?? null, avatar_url ?? null, userId]
+  );
+  return rows[0] ?? null;
 };
 
-export const signOut = (accessToken) =>
-  supabaseAdmin.auth.admin.signOut(accessToken, "local");
-
-export const findProfile = async (userId) => {
-  const { data, error } = await supabaseAdmin
-    .from("profiles")
-    .select(
-      `
-      id,
-      nickname,
-      leaderboard (
-        total_score
-      )
-    `,
-    )
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (error) throw error;
-  if (!data) return null;
-
-  const totalScore = Array.isArray(data.leaderboard)
-    ? (data.leaderboard[0]?.total_score ?? 0)
-    : (data.leaderboard?.total_score ?? 0);
-
-  return {
-    id: data.id,
-    nickname: data.nickname,
-    total_score: totalScore,
-  };
+/**
+ * Menghapus user (otomatis cascade ke level_progress & scores)
+ */
+export const deleteUserById = async (userId) => {
+  const { rowCount } = await pool.query(
+    `DELETE FROM public.users WHERE id = $1`,
+    [userId]
+  );
+  return rowCount > 0;
 };
 
-const escapeLike = (s) => s.replace(/[\\%_]/g, "\\$&");
 
-export const findEmailByNickname = async (nickname) => {
-  const { data: profile, error } = await supabaseAdmin
-    .from("profiles")
-    .select("id")
-    .ilike("nickname", escapeLike(nickname))
-    .maybeSingle();
-  if (error || !profile) return null;
-
-  const { data } = await supabaseAdmin.auth.admin.getUserById(profile.id);
-  return data?.user?.email ?? null;
-};
-
-export const sendPasswordReset = (email) =>
-  newAnonClient().auth.resetPasswordForEmail(email, {
-    redirectTo: process.env.PASSWORD_RESET_URL,
-  });
