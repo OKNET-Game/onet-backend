@@ -1,14 +1,26 @@
-import { getUserByAccessToken } from "../service/auth/repositories/auth-repository.js";
+import jwt from "jsonwebtoken";
 
-export default async function requireAuth(req, res, next) {
-  const token = (req.headers.authorization || "").replace(/^Bearer /, "");
-  if (!token) return res.status(401).json({ error: "missing_token" });
+export const requireAuth = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ error: "missing_token" });
+  }
+
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return res.status(401).json({ error: "missing_token" });
+  }
 
   try {
-    req.user = await getUserByAccessToken(token);
+    const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_KEY);
+    req.user = {
+      id: decoded.sub,
+      google_id: decoded.google_id,
+    };
     req.accessToken = token;
-    next();
+    return next();
   } catch {
-    res.status(401).json({ error: "invalid_or_expired_token" });
+    return res.status(401).json({ error: "invalid_or_expired_token" });
   }
-}
+};

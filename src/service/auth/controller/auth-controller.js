@@ -1,90 +1,95 @@
+import jwt from "jsonwebtoken";
+import { OAuth2Client } from "google-auth-library";
 import * as repo from "../repositories/auth-repository.js";
 
-const sessionPayload = (session) => ({
-  access_token: session.access_token,
-  refresh_token: session.refresh_token,
-  expires_at: session.expires_at,
-});
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
-const authResponse = async (user, session) => {
-  const profile = await repo.findProfile(user.id);
+const generateTokens = (user) => {
+  const access_token = jwt.sign(
+    { sub: user.id, google_id: user.google_id },
+    process.env.ACCESS_TOKEN_KEY,
+    { expiresIn: "1h" }
+  );
+
+  const refresh_token = jwt.sign(
+    { sub: user.id },
+    process.env.REFRESH_TOKEN_KEY,
+    { expiresIn: "30d" }
+  );
+
   return {
-    session: sessionPayload(session),
-    user: { id: user.id, email: user.email },
-    has_profile: !!profile,
-    profile,
+    access_token,
+    refresh_token,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
   };
 };
 
+// POST /api/v1/auth/google
 export const verify = async (req, res) => {
   try {
-    const { user, session } = await repo.signInWithGoogleIdToken(
-      req.body.id_token,
-    );
-    res.json(await authResponse(user, session));
-  } catch {
-    res.status(401).json({ error: "invalid_token" });
-  }
-};
+    const { id_token } = req.body;
+    if (!id_token) {
+      return res.status(400).json({ error: "id_token_required" });
+    }
 
-export const register = async (req, res) => {
-  try {
-    const { user, session } = await repo.signUpWithEmail(
-      req.body.email,
-      req.body.password,
-    );
-    res.status(201).json({
-      needs_email_confirmation: !session,
-      session: session ? sessionPayload(session) : null,
-      user: { id: user.id, email: user.email },
+    // Verifikasi token langsung ke server Google (tanpa Supabase Auth)
+    const ticket = await googleClient.verifyIdToken({
+      idToken: id_token,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+    const googleId = payload.sub;
+    const avatarUrl = payload.picture ?? null;
+
+    // Cek apakah user sudah ada di tabel public.users
+    let user = await repo.findUserByGoogleId(googleId);
+
+    // Jika belum ada, buat user baru (atau arahkan set nickname di client)
+    if (!user) {
+      const defaultNickname = `Player${googleId.slice(-6)}`;
+      user = await repo.createUser({
+        google_id: googleId,
+        nickname: defaultNickname,
+        avatar_url: avatarUrl,
+      });
+    }
+
+    const session = generateTokens(user);
+    return res.json({
+      session,
+      user: {
+        id: user.id,
+        nickname: user.nickname,
+        avatar_url: user.avatar_url,
+      },
     });
   } catch (err) {
-    if (err.code === "weak_password")
-      return res.status(400).json({ error: "weak_password" });
-    res
-      .status(err.status === 429 ? 429 : 400)
-      .json({ error: "register_failed" });
+    console.error("AUTH VERIFY ERROR:", err);
+    return res.status(401).json({ error: "invalid_token" });
   }
 };
 
-export const login = async (req, res) => {
-  const { identifier, password } = req.body;
-  try {
-    const email = identifier.includes("@")
-      ? identifier
-      : await repo.findEmailByNickname(identifier);
-    if (!email) return res.status(401).json({ error: "invalid_credentials" });
-
-    const { user, session } = await repo.signInWithPassword(email, password);
-    res.json(await authResponse(user, session));
-  } catch (err) {
-    console.log(err);
-    console.error("LOGIN ERROR:", err);
-    if (err.code === "email_not_confirmed")
-      return res.status(403).json({ error: "email_not_confirmed" });
-    res.status(401).json({ error: "invalid_credentials" });
-  }
-};
-
+// POST /api/v1/auth/refresh
 export const refresh = async (req, res) => {
   try {
-    const { session } = await repo.refreshSession(req.body.refresh_token);
-    res.json({ session: sessionPayload(session) });
+    const { refresh_token } = req.body;
+    const decoded = jwt.verify(refresh_token, process.env.REFRESH_TOKEN_KEY);
+
+    const user = await repo.findUserById(decoded.sub);
+    if (!user) {
+      return res.status(401).json({ error: "invalid_refresh_token" });
+    }
+
+    const session = generateTokens(user);
+    return res.json({ session });
   } catch {
-    res.status(401).json({ error: "invalid_refresh_token" });
+    return res.status(401).json({ error: "invalid_refresh_token" });
   }
 };
 
-export const forgotPassword = async (req, res) => {
-  await repo.sendPasswordReset(req.body.email).catch(() => {});
-  res.status(202).json({ ok: true });
-};
-
-export const logout = async (req, res, next) => {
-  try {
-    await repo.signOut(req.accessToken);
-    res.status(204).end();
-  } catch (err) {
-    next(err);
-  }
+// POST /api/v1/auth/logout
+export const logout = async (req, res) => {
+  // Jika pakai stateless JWT, client cukup menghapus token lokal
+  // (Opsional: hapus refresh token dari DB/Redis jika disimpan)
+  return res.status(204).end();
 };

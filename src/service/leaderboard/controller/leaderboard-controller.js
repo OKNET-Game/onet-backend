@@ -1,22 +1,22 @@
 import * as repo from "../repositories/leaderboard-repository.js";
-import * as profiles from "../../profiles/repositories/profiles-repository.js";
+import * as authRepo from "../../auth/repositories/auth-repository.js";
 
 const buildMe = async (userId) => {
-  const [mine, profile] = await Promise.all([
+  const [mine, user] = await Promise.all([
     repo.getMine(userId),
-    profiles.findById(userId),
+    authRepo.findUserById(userId),
   ]);
   if (!mine)
     return {
       rank: null,
-      nickname: profile?.nickname ?? null,
+      nickname: user?.nickname ?? null,
       score: 0,
       highest_level: null,
     };
   const above = await repo.countAbove(mine.total_score);
   return {
     rank: above + 1,
-    nickname: profile?.nickname ?? null,
+    nickname: user?.nickname ?? null,
     score: mine.total_score,
     highest_level: mine.highest_level,
   };
@@ -36,7 +36,7 @@ export const list = async (req, res, next) => {
       } // skor sama = rank sama
       return {
         rank,
-        nickname: r.profiles?.nickname ?? "-",
+        nickname: r.nickname ?? "-",
         score: r.total_score,
         is_me: r.user_id === req.user.id,
       };
@@ -60,8 +60,10 @@ export const submit = async (req, res, next) => {
     await repo.submitBest(req.user.id, req.body);
     res.json(await buildMe(req.user.id));
   } catch (err) {
-    if (err.code === "23503") console.log(err);
-    return res.status(409).json({ error: "profile_required" });
+    if (err.code === "23503") {
+      console.log(err);
+      return res.status(409).json({ error: "user_required" });
+    }
     next(err);
   }
 };
