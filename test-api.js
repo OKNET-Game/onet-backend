@@ -15,7 +15,7 @@ const getToken = () => {
 
   if (!JWT_SECRET || !TEST_USER_ID) {
     console.error(
-      "Set ACCESS_TOKEN, atau set ACCESS_TOKEN_KEY + TEST_USER_ID di .env"
+      "Set ACCESS_TOKEN, atau set ACCESS_TOKEN_KEY + TEST_USER_ID di .env",
     );
     process.exit(1);
   }
@@ -23,11 +23,12 @@ const getToken = () => {
   return jwt.sign(
     { sub: TEST_USER_ID, google_id: "test-google-id-001" },
     JWT_SECRET,
-    { expiresIn: "15m" }
+    { expiresIn: "15m" },
   );
 };
 
 const request = async (name, path, options = {}, expectedStatus = 200) => {
+  const start = performance.now();
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
     headers: {
@@ -35,6 +36,7 @@ const request = async (name, path, options = {}, expectedStatus = 200) => {
       ...(options.headers || {}),
     },
   });
+  const durationMs = Math.round(performance.now() - start);
 
   const text = await res.text();
   let body;
@@ -46,12 +48,12 @@ const request = async (name, path, options = {}, expectedStatus = 200) => {
 
   const ok = res.status === expectedStatus;
   console.log(
-    `${ok ? "✅" : "❌"} ${name} — status ${res.status} (expected ${expectedStatus})`
+    `${ok ? "✅" : "❌"} ${name} — status ${res.status} (expected ${expectedStatus}) [${durationMs}ms]`,
   );
   if (!ok) {
     console.log("   Response:", body);
   }
-  return { status: res.status, body };
+  return { status: res.status, body, durationMs };
 };
 
 const main = async () => {
@@ -66,7 +68,7 @@ const main = async () => {
     "GET /progress/me token invalid",
     "/progress/me",
     { headers: { Authorization: "Bearer token-palsu" } },
-    401
+    401,
   );
 
   // --- 2. Users: Check Nickname & Filter ---
@@ -75,19 +77,19 @@ const main = async () => {
     "GET /users/check-nickname tersedia",
     `/users/check-nickname?nickname=${uniqueNick}`,
     {},
-    200
+    200,
   );
   await request(
     "GET /users/check-nickname terlalu pendek",
     "/users/check-nickname?nickname=ab",
     {},
-    400
+    400,
   );
   await request(
     "GET /users/check-nickname kata terlarang",
     "/users/check-nickname?nickname=admin123",
     {},
-    400
+    400,
   );
 
   // --- 3. Users: Update Profile ---
@@ -98,7 +100,7 @@ const main = async () => {
       method: "PATCH",
       body: JSON.stringify({ nickname: uniqueNick }),
     },
-    401
+    401,
   );
   await request(
     "PATCH /users/me kata terlarang",
@@ -108,7 +110,7 @@ const main = async () => {
       headers: authHeader,
       body: JSON.stringify({ nickname: "anjing123" }),
     },
-    400
+    400,
   );
   await request(
     "PATCH /users/me valid",
@@ -118,7 +120,7 @@ const main = async () => {
       headers: authHeader,
       body: JSON.stringify({ nickname: uniqueNick }),
     },
-    200
+    200,
   );
 
   // --- 4. Progress ---
@@ -126,7 +128,7 @@ const main = async () => {
     "GET /progress/me dengan token valid",
     "/progress/me",
     { headers: authHeader },
-    200
+    200,
   );
   await request(
     "POST /progress/submit valid",
@@ -141,7 +143,7 @@ const main = async () => {
         time_remaining: 180,
       }),
     },
-    201
+    201,
   );
   await request(
     "POST /progress/submit skor invalid",
@@ -156,7 +158,7 @@ const main = async () => {
         time_remaining: 180,
       }),
     },
-    400
+    400,
   );
 
   const mergeRes = await request(
@@ -167,34 +169,78 @@ const main = async () => {
       headers: authHeader,
       body: JSON.stringify({
         levels: [
-          { level: 1, best_score: 1200, hammer_matched: 1, time_remaining: 150 },
-          { level: 2, best_score: 1300, hammer_matched: 1, time_remaining: 160 },
+          {
+            level: 1,
+            best_score: 1200,
+            hammer_matched: 1,
+            time_remaining: 150,
+          },
+          {
+            level: 2,
+            best_score: 1300,
+            hammer_matched: 1,
+            time_remaining: 160,
+          },
         ],
       }),
     },
-    200
+    200,
   );
-  console.log("\nSummary setelah merge:", mergeRes.body?.summary);
+  console.log("   Summary setelah merge:", mergeRes.body?.summary);
 
-  // --- 5. Auth Logout ---
+  // --- 5. Leaderboard Global (OK-24) ---
+  await request(
+    "GET /leaderboard/global tanpa token",
+    "/leaderboard/global",
+    {},
+    401,
+  );
+
+  const lbRes = await request(
+    "GET /leaderboard/global dengan token valid",
+    "/leaderboard/global",
+    { headers: authHeader },
+    200,
+  );
+
+  if (lbRes.status === 200 && Array.isArray(lbRes.body?.leaderboard)) {
+    const list = lbRes.body.leaderboard;
+    const isDesc = list.every(
+      (row, i) => i === 0 || list[i - 1].total_score >= row.total_score,
+    );
+    const under300ms = lbRes.durationMs < 300;
+
+    console.log(
+      `${isDesc ? "✅" : "❌"} Urutan leaderboard DESC — ${list.length} entri`,
+    );
+    console.log(
+      `${under300ms ? "✅" : "⚠️"} Response time < 300ms — aktual ${lbRes.durationMs}ms`,
+    );
+    console.log(
+      `${lbRes.body.my_rank ? "✅" : "❌"} Pinned my_rank tersedia:`,
+      lbRes.body.my_rank,
+    );
+  }
+
+  // --- 6. Auth Logout ---
   await request(
     "POST /auth/logout",
     "/auth/logout",
     { method: "POST", headers: authHeader },
-    204
+    204,
   );
 
-  // --- 6. Users: Delete Account (Opsional agar user dummy tidak hilang) ---
+  // --- 7. Users: Delete Account (Opsional agar user dummy tidak hilang) ---
   if (process.env.RUN_DELETE_TEST === "true") {
     await request(
       "DELETE /users/me",
       "/users/me",
       { method: "DELETE", headers: authHeader },
-      204
+      204,
     );
   } else {
     console.log(
-      "\nℹ️  Test DELETE /users/me dilewati (set RUN_DELETE_TEST=true untuk mengujinya)."
+      "\nℹ️  Test DELETE /users/me dilewati (set RUN_DELETE_TEST=true untuk mengujinya).",
     );
   }
 };

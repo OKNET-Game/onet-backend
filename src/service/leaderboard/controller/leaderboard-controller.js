@@ -1,5 +1,27 @@
-import * as repo from "../repositories/leaderboard-repository.js";
+import * as leaderboardRepo from "../repositories/leaderboard-repository.js";
 import * as authRepo from "../../auth/repositories/auth-repository.js";
+
+export const getGlobalLeaderboard = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+
+    // Jalankan paralel agar response time tetap di bawah 300 ms
+    const [top100, myRankRow] = await Promise.all([
+      leaderboardRepo.getTopLeaderboard(100),
+      leaderboardRepo.getUserRank(userId),
+    ]);
+
+    const isInTop100 = top100.some((row) => row.user_id === userId);
+
+    return res.json({
+      leaderboard: top100,
+      my_rank: myRankRow,
+      is_in_top_100: isInTop100,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
 
 const buildMe = async (userId) => {
   const [mine, user] = await Promise.all([
