@@ -3,6 +3,9 @@
 
 # Log file
 *.log
+.env
+.vercel
+node_modules
 
 # BlueJ files
 *.ctxt
