@@ -1,4 +1,4 @@
-import server from "./src/server.js/index.js";
+import server from "./api/index.js";
 
 const host = process.env.HOST;
 const port = process.env.PORT;
