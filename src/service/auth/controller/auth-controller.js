@@ -31,6 +31,16 @@ export const verify = async (req, res) => {
     if (!id_token) {
       return res.status(400).json({ error: "id_token_required" });
     }
+
+    // Verifikasi token langsung ke server Google
+    const ticket = await googleClient.verifyIdToken({
+      idToken: id_token,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+    const googleId = payload.sub;
+    const avatarUrl = payload.picture ?? null;
+
     // Cek apakah user sudah ada di tabel public.users
     let user = await repo.findUserByGoogleId(googleId);
 
