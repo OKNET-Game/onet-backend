@@ -1,5 +1,9 @@
 import * as usersRepo from "../repositories/users-repository.js";
 import { validateNickname } from "../filters/users-filter.js";
+import {
+  uploadImageToSupabase,
+  deleteImagesFromSupabase,
+} from "../../../utils/storage.js";
 
 // GET /users/check-nickname?nickname=Adit
 export const checkNickname = async (req, res, next) => {
@@ -62,6 +66,40 @@ export const updateMe = async (req, res, next) => {
 
     if (!updated) {
       return res.status(404).json({ error: "user_not_found" });
+    }
+
+    return res.json({
+      user: {
+        id: updated.id,
+        nickname: updated.nickname,
+        avatar_url: updated.avatar_url,
+        updated_at: updated.updated_at,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+// POST /users/me/avatar
+export const uploadAvatar = async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: "image_required" });
+    }
+
+    const existing = await usersRepo.findUserById(req.user.id);
+    if (!existing) {
+      return res.status(404).json({ error: "user_not_found" });
+    }
+
+    const avatarUrl = await uploadImageToSupabase(req.file);
+    const updated = await usersRepo.updateUserProfile(req.user.id, {
+      avatar_url: avatarUrl,
+    });
+
+    if (existing.avatar_url) {
+      await deleteImagesFromSupabase(existing.avatar_url);
     }
 
     return res.json({
