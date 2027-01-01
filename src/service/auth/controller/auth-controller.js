@@ -43,6 +43,7 @@ export const verify = async (req, res) => {
 
     // Cek apakah user sudah ada di tabel public.users
     let user = await repo.findUserByGoogleId(googleId);
+    const isNewUser = !user;
 
     // Jika belum ada, buat user baru (atau arahkan set nickname di client)
     if (!user) {
@@ -57,6 +58,7 @@ export const verify = async (req, res) => {
     const session = generateTokens(user);
     return res.json({
       session,
+      is_new_user: isNewUser,
       user: {
         id: user.id,
         nickname: user.nickname,
