@@ -1,5 +1,56 @@
 import { pool } from "../../../config/db.js";
 
+/**
+ * Mengambil Top N leaderboard + peringkat user dalam 1 kali query (CTE)
+ * agar tidak melakukan 2x scan & 2x round-trip ke database.
+ */
+export const getGlobalLeaderboardWithUser = async (userId, limit = 100) => {
+  const { rows } = await pool.query(
+    `WITH ranked AS (
+       SELECT
+         u.id AS user_id,
+         u.nickname,
+         u.avatar_url,
+         COALESCE(SUM(lp.best_score), 0)::INT AS total_score,
+         COALESCE(MAX(lp.level), 0)::INT AS highest_level,
+         RANK() OVER (ORDER BY COALESCE(SUM(lp.best_score), 0) DESC)::INT AS rank,
+         ROW_NUMBER() OVER (ORDER BY COALESCE(SUM(lp.best_score), 0) DESC, u.id ASC) AS rn
+       FROM public.users u
+       LEFT JOIN public.level_progress lp ON lp.user_id = u.id
+       GROUP BY u.id, u.nickname, u.avatar_url
+     )
+     SELECT rank, user_id, nickname, avatar_url, total_score, highest_level, rn
+     FROM ranked
+     WHERE rn <= $2 OR user_id = $1
+     ORDER BY rn ASC`,
+    [userId, limit],
+  );
+
+  const leaderboard = [];
+  let myRank = null;
+  let isInTop100 = false;
+
+  for (const row of rows) {
+    const entry = {
+      rank: row.rank,
+      user_id: row.user_id,
+      nickname: row.nickname,
+      avatar_url: row.avatar_url,
+      total_score: row.total_score,
+      highest_level: row.highest_level,
+    };
+    if (Number(row.rn) <= limit) {
+      leaderboard.push(entry);
+      if (row.user_id === userId) isInTop100 = true;
+    }
+    if (row.user_id === userId) {
+      myRank = entry;
+    }
+  }
+
+  return { leaderboard, myRank, isInTop100 };
+};
+
 export const getTopLeaderboard = async (limit = 100) => {
   const { rows } = await pool.query(
     `SELECT
