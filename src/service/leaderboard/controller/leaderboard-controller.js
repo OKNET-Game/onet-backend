@@ -4,18 +4,12 @@ import * as authRepo from "../../auth/repositories/auth-repository.js";
 export const getGlobalLeaderboard = async (req, res, next) => {
   try {
     const userId = req.user.id;
-
-    // Jalankan paralel agar response time tetap di bawah 300 ms
-    const [top100, myRankRow] = await Promise.all([
-      leaderboardRepo.getTopLeaderboard(100),
-      leaderboardRepo.getUserRank(userId),
-    ]);
-
-    const isInTop100 = top100.some((row) => row.user_id === userId);
+    const { leaderboard, myRank, isInTop100 } =
+      await leaderboardRepo.getGlobalLeaderboardWithUser(userId, 100);
 
     return res.json({
-      leaderboard: top100,
-      my_rank: myRankRow,
+      leaderboard,
+      my_rank: myRank,
       is_in_top_100: isInTop100,
     });
   } catch (err) {
