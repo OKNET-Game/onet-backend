@@ -36,7 +36,7 @@ export const validateNickname = (nickname) => {
     return { valid: false, error: "invalid_nickname_length" };
   }
 
-  if (!/^[a-zA-Z0-9_]+$/.test(trimmed)) {
+  if (!/^[a-zA-Z0-9_ ]+$/.test(trimmed)) {
     return { valid: false, error: "invalid_nickname_format" };
   }
 
